@@ -1,0 +1,182 @@
+"""API 集成测试：健康检查、会话 CRUD、导出、搜索、聊天校验、限流、上传。"""
+import io
+
+
+# ============ 健康检查 ============
+def test_health(client):
+    r = client.get("/health")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["status"] == "ok"
+    assert "version" in data
+
+
+def test_health_detail(client):
+    r = client.get("/health/detail")
+    assert r.status_code == 200
+    assert "providers" in r.json()
+
+
+def test_providers(client):
+    r = client.get("/api/providers")
+    assert r.status_code == 200
+    assert isinstance(r.json()["providers"], list)
+
+
+# ============ 会话 CRUD ============
+def test_create_conversation(client):
+    r = client.post("/api/conversations", json={"title": "测试会话", "provider": "kimi"})
+    assert r.status_code == 201
+    data = r.json()
+    assert data["title"] == "测试会话"
+    assert data["provider"] == "kimi"
+    assert data["is_temporary"] is False
+    assert len(data["id"]) == 32
+
+
+def test_list_conversations(client):
+    client.post("/api/conversations", json={"title": "列表项"})
+    r = client.get("/api/conversations")
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)
+    assert len(r.json()) >= 1
+
+
+def test_get_conversation_detail(client):
+    cid = client.post("/api/conversations", json={"title": "详情"}).json()["id"]
+    r = client.get(f"/api/conversations/{cid}")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["id"] == cid
+    assert "messages" in data
+
+
+def test_get_conversation_not_found(client):
+    r = client.get("/api/conversations/nonexistent")
+    assert r.status_code == 404
+
+
+def test_update_conversation(client):
+    cid = client.post("/api/conversations", json={"title": "旧标题"}).json()["id"]
+    r = client.patch(f"/api/conversations/{cid}", json={"title": "新标题"})
+    assert r.status_code == 200
+    assert r.json()["title"] == "新标题"
+
+
+def test_update_conversation_not_found(client):
+    r = client.patch("/api/conversations/nonexistent", json={"title": "x"})
+    assert r.status_code == 404
+
+
+def test_delete_conversation(client):
+    cid = client.post("/api/conversations", json={"title": "待删除"}).json()["id"]
+    r = client.delete(f"/api/conversations/{cid}")
+    assert r.status_code == 204
+    assert client.get(f"/api/conversations/{cid}").status_code == 404
+
+
+def test_delete_conversation_not_found(client):
+    r = client.delete("/api/conversations/nonexistent")
+    assert r.status_code == 404
+
+
+def test_temporary_conversation(client):
+    r = client.post("/api/conversations", json={"title": "临时", "is_temporary": True})
+    assert r.json()["is_temporary"] is True
+
+
+def test_system_prompt_persisted(client):
+    r = client.post("/api/conversations", json={"title": "带提示词", "system_prompt": "你是助手"})
+    assert r.json()["system_prompt"] == "你是助手"
+
+
+# ============ 导出 ============
+def test_export_markdown(client):
+    cid = client.post("/api/conversations", json={"title": "导出MD", "system_prompt": "提示"}).json()["id"]
+    r = client.get(f"/api/conversations/{cid}/export?format=markdown")
+    assert r.status_code == 200
+    assert "attachment" in r.headers["content-disposition"]
+    assert "# 导出MD" in r.text
+
+
+def test_export_json(client):
+    cid = client.post("/api/conversations", json={"title": "导出JSON"}).json()["id"]
+    r = client.get(f"/api/conversations/{cid}/export?format=json")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["title"] == "导出JSON"
+    assert "messages" in data
+
+
+def test_export_invalid_format(client):
+    cid = client.post("/api/conversations", json={"title": "x"}).json()["id"]
+    r = client.get(f"/api/conversations/{cid}/export?format=pdf")
+    assert r.status_code == 400
+
+
+def test_export_not_found(client):
+    r = client.get("/api/conversations/nonexistent/export")
+    assert r.status_code == 404
+
+
+# ============ 搜索 ============
+def test_search_empty_keyword(client):
+    r = client.get("/api/search?keyword=   ")
+    assert r.status_code == 200
+    assert r.json()["results"] == []
+
+
+def test_search_no_match(client):
+    r = client.get("/api/search?keyword=绝不存在的关键词xyz")
+    assert r.status_code == 200
+    assert r.json()["results"] == []
+
+
+# ============ 聊天校验 ============
+def test_chat_invalid_json(client):
+    r = client.post("/api/chat", content="not json", headers={"Content-Type": "application/json"})
+    assert r.status_code == 400
+
+
+def test_chat_invalid_role(client):
+    r = client.post("/api/chat", json={"messages": [{"role": "hacker", "content": "hi"}], "provider": "kimi"})
+    assert r.status_code == 422
+
+
+def test_chat_message_too_long(client):
+    r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "x" * 9000}], "provider": "kimi"})
+    assert r.status_code == 413
+
+
+def test_chat_too_many_messages(client):
+    msgs = [{"role": "user", "content": "hi"} for _ in range(60)]
+    r = client.post("/api/chat", json={"messages": msgs, "provider": "kimi"})
+    assert r.status_code == 413
+
+
+def test_chat_unknown_provider(client):
+    r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}], "provider": "unknown"})
+    assert r.status_code == 400
+
+
+# ============ 上传 ============
+def test_upload_text(client):
+    files = {"file": ("note.txt", io.BytesIO("你好世界".encode("utf-8")), "text/plain")}
+    r = client.post("/api/upload", files=files)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["filename"] == "note.txt"
+    assert "你好世界" in data["content"]
+
+
+def test_upload_unsupported_type(client):
+    files = {"file": ("a.exe", io.BytesIO(b"binary"), "application/octet-stream")}
+    r = client.post("/api/upload", files=files)
+    assert r.status_code == 400
+
+
+def test_upload_too_large(client):
+    big = b"x" * (6 * 1024 * 1024)
+    files = {"file": ("big.txt", io.BytesIO(big), "text/plain")}
+    r = client.post("/api/upload", files=files)
+    assert r.status_code == 413

@@ -14,6 +14,7 @@ import {
   PROVIDERS_API,
   UPLOAD_API,
   conversationApi,
+  conversationExportApi,
   type Conversation,
   type ConversationMessage,
 } from "@/lib/api";
@@ -166,6 +167,15 @@ export default function ChatInterface() {
     if (conv) loadConversation(conv);
   };
 
+  // 导出当前会话为 Markdown 文件
+  const handleExport = () => {
+    if (!activeConv) return;
+    const a = document.createElement("a");
+    a.href = conversationExportApi(activeConv.id, "markdown");
+    a.download = `${activeConv.title || "conversation"}.md`;
+    a.click();
+  };
+
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-slate-950">
       <ConversationSidebar
@@ -190,6 +200,11 @@ export default function ChatInterface() {
           </div>
           <div className="flex items-center gap-2">
             <ProviderSelector providers={providers} value={provider} onChange={setProvider} />
+            {activeConv && (
+              <button onClick={handleExport} className="btn-ghost" title="导出为 Markdown">
+                ⬇ 导出
+              </button>
+            )}
             <ThemeToggle />
             <button
               onClick={() => setShowSettings((s) => !s)}

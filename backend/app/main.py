@@ -15,7 +15,7 @@ from typing import Deque, Dict
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from . import __version__
@@ -168,6 +168,48 @@ def api_list_messages(conv_id: str, db: Session = Depends(get_db)):
     if not conv:
         raise HTTPException(status_code=404, detail="会话不存在")
     return list_messages(db, conv_id)
+
+
+@app.get("/api/conversations/{conv_id}/export")
+def api_export_conversation(conv_id: str, format: str = "markdown", db: Session = Depends(get_db)):
+    """导出会话为 Markdown 或 JSON。"""
+    conv = get_conversation(db, conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    msgs = list_messages(db, conv_id)
+
+    if format == "json":
+        payload = {
+            "id": conv.id,
+            "title": conv.title,
+            "provider": conv.provider,
+            "system_prompt": conv.system_prompt,
+            "created_at": conv.created_at.isoformat() if conv.created_at else None,
+            "messages": [
+                {"role": m.role, "content": m.content, "created_at": m.created_at.isoformat() if m.created_at else None}
+                for m in msgs
+            ],
+        }
+        return JSONResponse(
+            payload,
+            headers={"Content-Disposition": f'attachment; filename="conversation-{conv.id}.json"'},
+        )
+
+    if format != "markdown":
+        raise HTTPException(status_code=400, detail="format 仅支持 markdown / json")
+
+    lines = [f"# {conv.title}", ""]
+    if conv.system_prompt:
+        lines += ["> **系统提示词**", ">", f"> {conv.system_prompt}", ""]
+    lines += [f"- 供应商: {conv.provider}", f"- 创建时间: {conv.created_at}", ""]
+    for m in msgs:
+        role = {"user": "🧑 用户", "assistant": "🤖 助手", "system": "⚙ 系统"}.get(m.role, m.role)
+        lines += [f"## {role}", "", m.content, ""]
+    return PlainTextResponse(
+        "\n".join(lines),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="conversation-{conv.id}.md"'},
+    )
 
 
 @app.get("/api/search")
