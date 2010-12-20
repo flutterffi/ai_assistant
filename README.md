@@ -89,6 +89,10 @@ docker compose up -d --build
 | GET  | `/api/conversations/{id}` | 会话详情（含消息历史） |
 | PATCH| `/api/conversations/{id}` | 更新会话（标题、供应商、系统提示词） |
 | DELETE | `/api/conversations/{id}` | 删除会话 |
+| GET  | `/api/conversations/{id}/messages` | 消息列表 |
+| DELETE | `/api/conversations/{id}/messages/{msg_id}` | 删除消息（`?truncate=true` 同时删除其后消息） |
+| POST | `/api/conversations/{id}/regenerate` | 移除末尾助手回复，供重新生成 |
+| GET  | `/api/conversations/{id}/export?format=` | 导出会话（markdown / json） |
 | GET  | `/api/search?keyword=` | 跨会话搜索消息 |
 | POST | `/api/upload` | 上传文本文件，返回提取的文本（RAG 基础） |
 | POST | `/api/chat` | 流式对话（数据流协议） |
@@ -144,3 +148,5 @@ docker compose up -d --build
 | v0.8.0 | 2010-08 | 前端会话管理：侧边栏 + 历史加载 |
 | v0.9.0 | 2010-09 | Zola 风格 UI：暗/亮主题 + 系统提示词 + 临时对话 |
 | v1.0.0 | 2010-10 | RAG 文件上传 + 消息搜索 + 停止生成 |
+| v1.1.0 | 2010-11 | 工程化交付：pytest 测试 + Alembic 迁移 + 会话导出 + CI |
+| v1.2.0 | 2010-12 | 消息体验升级：Markdown 渲染 + 代码块复制 + 重新生成 / 编辑 / 删除 |

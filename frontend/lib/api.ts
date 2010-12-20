@@ -16,6 +16,9 @@ export const conversationMessagesApi = (id: string) =>
   `${CONVERSATIONS_API}/${id}/messages`;
 export const conversationExportApi = (id: string, format: "markdown" | "json" = "markdown") =>
   `${CONVERSATIONS_API}/${id}/export?format=${format}`;
+export const messageApi = (convId: string, msgId: string) =>
+  `${CONVERSATIONS_API}/${convId}/messages/${msgId}`;
+export const regenerateApi = (id: string) => `${CONVERSATIONS_API}/${id}/regenerate`;
 export const SEARCH_API = `${API_BASE_URL}/api/search`;
 export const UPLOAD_API = `${API_BASE_URL}/api/upload`;
 

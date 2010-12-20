@@ -15,6 +15,8 @@ import {
   UPLOAD_API,
   conversationApi,
   conversationExportApi,
+  messageApi,
+  regenerateApi,
   type Conversation,
   type ConversationMessage,
 } from "@/lib/api";
@@ -48,7 +50,7 @@ export default function ChatInterface() {
     return list;
   };
 
-  const { messages, input, handleInputChange, handleSubmit, isLoading, error, setMessages, stop, setInput } =
+  const { messages, input, handleInputChange, handleSubmit, isLoading, error, setMessages, stop, setInput, reload } =
     useChat({
       api: CHAT_API,
       body: {
@@ -176,6 +178,71 @@ export default function ChatInterface() {
     a.click();
   };
 
+  // 从服务端重新同步消息（确保消息 ID 与数据库一致）
+  const syncMessages = async (convId: string) => {
+    const res = await fetch(conversationApi(convId));
+    if (!res.ok) return;
+    const data = await res.json();
+    const msgs: ConversationMessage[] = data.messages ?? [];
+    setMessages(
+      msgs.map((m) => ({
+        id: m.id,
+        role: m.role as "user" | "assistant",
+        content: m.content,
+      })),
+    );
+  };
+
+  const baseBody = (extra: Record<string, unknown> = {}) => ({
+    provider,
+    temperature: settings.temperature,
+    max_tokens: settings.maxTokens,
+    conversation_id: activeConv?.id ?? null,
+    ...extra,
+  });
+
+  // 重新生成最后一条回复
+  const handleRegenerate = async () => {
+    if (!activeConv || isLoading) return;
+    await fetch(regenerateApi(activeConv.id), { method: "POST" });
+    await syncMessages(activeConv.id);
+    reload({ body: baseBody({ is_regenerate: true }) });
+  };
+
+  // 编辑用户消息：截断该消息及其之后的回复，回填输入框
+  const handleEditMessage = async (id: string, content: string) => {
+    if (!activeConv) {
+      setInput(content);
+      return;
+    }
+    const res = await fetch(`${messageApi(activeConv.id, id)}?truncate=true`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      await syncMessages(activeConv.id);
+    } else {
+      setMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === id);
+        return idx >= 0 ? prev.slice(0, idx) : prev;
+      });
+    }
+    setInput(content);
+  };
+
+  // 删除单条消息
+  const handleDeleteMessage = async (id: string) => {
+    if (!activeConv) {
+      setMessages((prev) => prev.filter((m) => m.id !== id));
+      return;
+    }
+    const res = await fetch(messageApi(activeConv.id, id), { method: "DELETE" });
+    if (!res.ok) {
+      // 本轮新生成的消息尚未映射到数据库 ID，退化为移除末尾回复
+      await fetch(regenerateApi(activeConv.id), { method: "POST" });
+    }
+    await syncMessages(activeConv.id);
+  };
+
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-slate-950">
       <ConversationSidebar
@@ -225,7 +292,16 @@ export default function ChatInterface() {
               <p>开始一段对话吧，输入消息后按 Enter 发送。</p>
             </div>
           ) : (
-            messages.map((m) => <MessageBubble key={m.id} message={m} />)
+            messages.map((m, idx) => (
+              <MessageBubble
+                key={m.id}
+                message={m}
+                canRegenerate={!isLoading && idx === messages.length - 1 && m.role === "assistant"}
+                onRegenerate={handleRegenerate}
+                onEdit={m.role === "user" ? (content) => handleEditMessage(m.id, content) : undefined}
+                onDelete={() => handleDeleteMessage(m.id)}
+              />
+            ))
           )}
           {error && (
             <div className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-600 dark:bg-red-900/30 dark:text-red-300">

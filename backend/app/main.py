@@ -24,10 +24,14 @@ from .crud import (
     add_message,
     create_conversation,
     delete_conversation,
+    delete_last_assistant_message,
+    delete_message,
     get_conversation,
+    get_message,
     list_conversations,
     list_messages,
     search_messages,
+    truncate_messages_from,
     update_conversation,
 )
 from .db import get_db, init_db
@@ -212,6 +216,34 @@ def api_export_conversation(conv_id: str, format: str = "markdown", db: Session 
     )
 
 
+@app.delete("/api/conversations/{conv_id}/messages/{msg_id}", status_code=204)
+def api_delete_message(
+    conv_id: str, msg_id: str, truncate: bool = False, db: Session = Depends(get_db)
+):
+    """删除消息。truncate=true 时同时删除其后的所有消息（用于编辑重发）。"""
+    conv = get_conversation(db, conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    msg = get_message(db, conv_id, msg_id)
+    if not msg:
+        raise HTTPException(status_code=404, detail="消息不存在")
+    if truncate:
+        truncate_messages_from(db, conv_id, msg_id)
+    else:
+        delete_message(db, msg)
+    return None
+
+
+@app.post("/api/conversations/{conv_id}/regenerate")
+def api_regenerate(conv_id: str, db: Session = Depends(get_db)):
+    """移除末尾的助手回复，供前端重新生成。"""
+    conv = get_conversation(db, conv_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    removed = delete_last_assistant_message(db, conv_id)
+    return {"deleted": removed}
+
+
 @app.get("/api/search")
 def api_search(keyword: str, db: Session = Depends(get_db)):
     """跨会话搜索消息。"""
@@ -297,7 +329,7 @@ async def chat(request: Request, db: Session = Depends(get_db)):
     conv = None
     if chat_req.conversation_id:
         conv = get_conversation(db, chat_req.conversation_id)
-        if conv and not conv.is_temporary:
+        if conv and not conv.is_temporary and not chat_req.is_regenerate:
             last_user = next((m for m in reversed(chat_req.messages) if m.role == "user"), None)
             if last_user:
                 add_message(db, conv.id, "user", last_user.content)

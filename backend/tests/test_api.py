@@ -159,6 +159,66 @@ def test_chat_unknown_provider(client):
     assert r.status_code == 400
 
 
+# ============ 消息操作 ============
+def _seed_messages(conv_id: str):
+    """向会话写入两条消息，返回 (user_id, assistant_id)。"""
+    from app.crud import add_message
+    from app.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        u = add_message(db, conv_id, "user", "问题")
+        a = add_message(db, conv_id, "assistant", "回答")
+        return u.id, a.id
+    finally:
+        db.close()
+
+
+def test_delete_single_message(client):
+    cid = client.post("/api/conversations", json={"title": "删消息"}).json()["id"]
+    uid, aid = _seed_messages(cid)
+    r = client.delete(f"/api/conversations/{cid}/messages/{uid}")
+    assert r.status_code == 204
+    remaining = client.get(f"/api/conversations/{cid}/messages").json()
+    assert [m["id"] for m in remaining] == [aid]
+
+
+def test_delete_message_truncate(client):
+    cid = client.post("/api/conversations", json={"title": "截断"}).json()["id"]
+    uid, _ = _seed_messages(cid)
+    r = client.delete(f"/api/conversations/{cid}/messages/{uid}?truncate=true")
+    assert r.status_code == 204
+    assert client.get(f"/api/conversations/{cid}/messages").json() == []
+
+
+def test_delete_message_not_found(client):
+    cid = client.post("/api/conversations", json={"title": "无消息"}).json()["id"]
+    r = client.delete(f"/api/conversations/{cid}/messages/nope")
+    assert r.status_code == 404
+
+
+def test_delete_message_conversation_not_found(client):
+    r = client.delete("/api/conversations/nope/messages/nope")
+    assert r.status_code == 404
+
+
+def test_regenerate_removes_trailing_assistant(client):
+    cid = client.post("/api/conversations", json={"title": "重生成"}).json()["id"]
+    uid, _ = _seed_messages(cid)
+    r = client.post(f"/api/conversations/{cid}/regenerate")
+    assert r.status_code == 200
+    assert r.json()["deleted"] == 1
+    remaining = client.get(f"/api/conversations/{cid}/messages").json()
+    assert [m["id"] for m in remaining] == [uid]
+
+
+def test_regenerate_no_assistant(client):
+    cid = client.post("/api/conversations", json={"title": "空会话"}).json()["id"]
+    r = client.post(f"/api/conversations/{cid}/regenerate")
+    assert r.status_code == 200
+    assert r.json()["deleted"] == 0
+
+
 # ============ 上传 ============
 def test_upload_text(client):
     files = {"file": ("note.txt", io.BytesIO("你好世界".encode("utf-8")), "text/plain")}

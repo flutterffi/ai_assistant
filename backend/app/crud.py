@@ -74,6 +74,46 @@ def list_messages(db: Session, conversation_id: str) -> list[Message]:
     )
 
 
+def get_message(db: Session, conversation_id: str, message_id: str) -> Optional[Message]:
+    return (
+        db.query(Message)
+        .filter(Message.conversation_id == conversation_id, Message.id == message_id)
+        .first()
+    )
+
+
+def delete_message(db: Session, msg: Message) -> None:
+    db.delete(msg)
+    db.commit()
+
+
+def truncate_messages_from(db: Session, conversation_id: str, message_id: str) -> int:
+    """删除指定消息及其之后的所有消息，返回删除条数。"""
+    msgs = list_messages(db, conversation_id)
+    idx = next((i for i, m in enumerate(msgs) if m.id == message_id), None)
+    if idx is None:
+        return 0
+    removed = msgs[idx:]
+    for m in removed:
+        db.delete(m)
+    db.commit()
+    return len(removed)
+
+
+def delete_last_assistant_message(db: Session, conversation_id: str) -> int:
+    """删除末尾的助手回复（可能连续多条），返回删除条数。"""
+    msgs = list_messages(db, conversation_id)
+    removed = 0
+    for m in reversed(msgs):
+        if m.role != "assistant":
+            break
+        db.delete(m)
+        removed += 1
+    if removed:
+        db.commit()
+    return removed
+
+
 def search_messages(db: Session, keyword: str) -> list[Message]:
     """跨会话搜索消息（简单 LIKE 匹配）。"""
     return (
