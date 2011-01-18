@@ -10,6 +10,7 @@ class ProviderError(Exception):
 class BaseProvider(ABC):
     name: str = "base"
     default_model: str = ""
+    models: List[str] = []
 
     @property
     @abstractmethod

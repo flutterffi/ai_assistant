@@ -22,11 +22,12 @@ def list_providers() -> list[str]:
 
 
 def provider_details() -> list[dict]:
-    """返回每个供应商的名称、默认模型、配置状态。"""
+    """返回每个供应商的名称、默认模型、可用模型、配置状态。"""
     return [
         {
             "name": p.name,
             "default_model": p.default_model,
+            "models": p.models,
             "configured": p.configured,
         }
         for p in _REGISTRY.values()

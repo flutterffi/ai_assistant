@@ -18,6 +18,8 @@ class ChatRequest(BaseModel):
     temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
     max_tokens: Optional[int] = Field(None, ge=1)
     conversation_id: Optional[str] = Field(None, description="关联的会话 ID")
+    system_prompt: str = Field("", description="自动建会话时保存的系统提示词")
+    is_temporary: bool = Field(False, description="为 true 时不自动创建持久会话")
     is_regenerate: bool = Field(False, description="重新生成时不重复持久化用户消息")
     stream: bool = True
 

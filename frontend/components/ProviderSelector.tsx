@@ -1,10 +1,7 @@
 "use client";
 
-export interface ProviderOption {
-  name: string;
-  default_model: string;
-  configured: boolean;
-}
+import type { ProviderOption } from "@/lib/api";
+export type { ProviderOption };
 
 interface Props {
   providers: ProviderOption[];

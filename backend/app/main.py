@@ -325,14 +325,30 @@ async def chat(request: Request, db: Session = Depends(get_db)):
         chat_req.conversation_id or "-",
     )
 
-    # 若关联会话，将用户消息持久化
+    # 解析会话：未指定 conversation_id 且非临时对话时，自动创建会话
     conv = None
+    auto_created = False
     if chat_req.conversation_id:
         conv = get_conversation(db, chat_req.conversation_id)
-        if conv and not conv.is_temporary and not chat_req.is_regenerate:
-            last_user = next((m for m in reversed(chat_req.messages) if m.role == "user"), None)
-            if last_user:
-                add_message(db, conv.id, "user", last_user.content)
+        if not conv:
+            raise HTTPException(status_code=404, detail="会话不存在")
+    elif not chat_req.is_temporary:
+        first_user = next((m for m in chat_req.messages if m.role == "user"), None)
+        title = first_user.content[:30] if first_user else "新对话"
+        conv = create_conversation(
+            db,
+            title=title,
+            provider=provider_name,
+            system_prompt=chat_req.system_prompt,
+            is_temporary=False,
+        )
+        auto_created = True
+
+    # 持久化用户消息（重新生成时不重复写入）
+    if conv and not conv.is_temporary and not chat_req.is_regenerate:
+        last_user = next((m for m in reversed(chat_req.messages) if m.role == "user"), None)
+        if last_user:
+            add_message(db, conv.id, "user", last_user.content)
 
     async def generate():
         full_response = []
@@ -360,4 +376,10 @@ async def chat(request: Request, db: Session = Depends(get_db)):
             if reply.strip():
                 add_message(db, conv.id, "assistant", reply)
 
-    return StreamingResponse(generate(), media_type="text/plain; charset=utf-8")
+    # 通过响应头回传会话 ID，前端据此激活新建会话
+    resp_headers: dict = {}
+    if conv:
+        resp_headers["X-Conversation-Id"] = conv.id
+        if auto_created:
+            resp_headers["X-Conversation-Created"] = "1"
+    return StreamingResponse(generate(), media_type="text/plain; charset=utf-8", headers=resp_headers)

@@ -11,6 +11,13 @@ from .base import BaseProvider, ProviderError
 class KimiProvider(BaseProvider):
     name = "kimi"
     default_model = settings.kimi_model
+    models = [
+        "kimi-k2-plus",
+        "kimi-k2",
+        "moonshot-v1-128k",
+        "moonshot-v1-32k",
+        "moonshot-v1-8k",
+    ]
 
     @property
     def configured(self) -> bool:

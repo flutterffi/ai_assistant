@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useChat } from "ai/react";
 import MessageBubble from "./MessageBubble";
 import ProviderSelector, { type ProviderOption } from "./ProviderSelector";
+import ModelSelector from "./ModelSelector";
 import SettingsPanel from "./SettingsPanel";
 import ConversationSidebar from "./ConversationSidebar";
 import ThemeToggle from "./ThemeToggle";
@@ -29,10 +30,11 @@ interface ChatSettings {
 }
 
 export default function ChatInterface() {
-  const { conversations, createConversation, renameConversation, deleteConversation } =
+  const { conversations, createConversation, renameConversation, deleteConversation, refresh } =
     useConversations();
   const [providers, setProviders] = useState<ProviderOption[]>([]);
   const [provider, setProvider] = useState<string>("kimi");
+  const [model, setModel] = useState<string | null>(null);
   const [activeConv, setActiveConv] = useState<Conversation | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [settings, setSettings] = useLocalStorage<ChatSettings>(
@@ -40,6 +42,7 @@ export default function ChatInterface() {
     { temperature: 0.7, maxTokens: null, systemPrompt: "", isTemporary: false },
   );
   const scrollRef = useRef<HTMLDivElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
 
   // 构建发送给后端的消息：若有系统提示词则作为首条 system 消息
   const buildMessages = (msgs: { role: string; content: string }[]) => {
@@ -55,16 +58,34 @@ export default function ChatInterface() {
       api: CHAT_API,
       body: {
         provider,
+        model,
         temperature: settings.temperature,
         max_tokens: settings.maxTokens,
         conversation_id: activeConv?.id ?? null,
       },
-      // 发送前注入系统提示词
+      // 发送前注入系统提示词，并把会话设置传给后端（用于自动建会话）
       experimental_prepareRequestBody: ({ messages: msgs, requestBody }) => {
         return {
           ...(requestBody as object),
           messages: buildMessages(msgs as { role: string; content: string }[]),
+          system_prompt: settings.systemPrompt.trim(),
+          is_temporary: settings.isTemporary,
         };
+      },
+      // 后端自动创建会话时，通过响应头回传 ID，前端激活并刷新列表
+      onResponse: async (response) => {
+        const convId = response.headers.get("x-conversation-id");
+        const created = response.headers.get("x-conversation-created") === "1";
+        if (!convId) return;
+        if (created || !activeConv) {
+          await refresh();
+          try {
+            const res = await fetch(conversationApi(convId));
+            if (res.ok) setActiveConv(await res.json());
+          } catch {
+            /* 忽略，会话列表已刷新，用户可手动点选 */
+          }
+        }
       },
       onFinish: () => {
         if (activeConv) {
@@ -83,19 +104,39 @@ export default function ChatInterface() {
       .then((data) => {
         const list: ProviderOption[] = data.providers ?? [];
         setProviders(list);
-        const firstReady = list.find((p) => p.configured);
-        if (firstReady) setProvider(firstReady.name);
+        const firstReady = list.find((p) => p.configured) ?? list[0];
+        if (firstReady) {
+          setProvider(firstReady.name);
+          setModel(firstReady.default_model);
+        }
       })
       .catch((e) => console.error("fetch providers failed:", e));
   }, []);
+
+  // 切换供应商时，将模型重置为该供应商的默认模型（若当前模型不属于它）
+  useEffect(() => {
+    const p = providers.find((x) => x.name === provider);
+    if (p && (!model || !p.models.includes(model))) {
+      setModel(p.default_model);
+    }
+  }, [provider, providers, model]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
+  // 输入框随内容自动增高（上限 200px）
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [input]);
+
   const loadConversation = async (conv: Conversation) => {
     setActiveConv(conv);
     setProvider(conv.provider);
+    setSettings((s) => ({ ...s, systemPrompt: conv.system_prompt ?? "" }));
     try {
       const res = await fetch(conversationApi(conv.id));
       if (res.ok) {
@@ -137,6 +178,14 @@ export default function ChatInterface() {
   const handleClear = () => {
     setMessages([]);
     setActiveConv(null);
+  };
+
+  // textarea：Enter 发送，Shift+Enter 换行
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !isLoading) {
+      e.preventDefault();
+      handleSubmit();
+    }
   };
 
   // 文件上传：提取文本并插入到输入框
@@ -267,6 +316,7 @@ export default function ChatInterface() {
           </div>
           <div className="flex items-center gap-2">
             <ProviderSelector providers={providers} value={provider} onChange={setProvider} />
+            <ModelSelector providers={providers} provider={provider} model={model} onModelChange={setModel} />
             {activeConv && (
               <button onClick={handleExport} className="btn-ghost" title="导出为 Markdown">
                 ⬇ 导出
@@ -287,9 +337,20 @@ export default function ChatInterface() {
           className="flex-1 space-y-4 overflow-y-auto p-6"
         >
           {messages.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3 text-slate-400 dark:text-slate-500">
+            <div className="flex h-full flex-col items-center justify-center gap-4 text-slate-400 dark:text-slate-500">
               <div className="text-4xl">💬</div>
               <p>开始一段对话吧，输入消息后按 Enter 发送。</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {["用 Python 写一个快速排序", "帮我总结这段文字的要点", "解释一下什么是闭包"].map((q) => (
+                  <button
+                    key={q}
+                    onClick={() => setInput(q)}
+                    className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             messages.map((m, idx) => (
@@ -319,12 +380,15 @@ export default function ChatInterface() {
               📎
               <input type="file" className="hidden" accept=".txt,.md,.json,.csv,.log,.py,.js,.ts,.html,.css" onChange={handleFileUpload} />
             </label>
-            <input
-              className="input-base flex-1"
-              placeholder="输入消息…（Shift+Enter 换行）"
+            <textarea
+              ref={taRef}
+              className="input-base max-h-[200px] flex-1 resize-none py-2.5 leading-relaxed"
+              placeholder="输入消息…（Enter 发送，Shift+Enter 换行）"
               value={input}
               onChange={handleInputChange}
+              onKeyDown={handleKeyDown}
               disabled={isLoading}
+              rows={1}
             />
             {isLoading ? (
               <button type="button" onClick={() => stop()} className="btn-ghost">

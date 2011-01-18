@@ -22,6 +22,13 @@ export const regenerateApi = (id: string) => `${CONVERSATIONS_API}/${id}/regener
 export const SEARCH_API = `${API_BASE_URL}/api/search`;
 export const UPLOAD_API = `${API_BASE_URL}/api/upload`;
 
+export interface ProviderOption {
+  name: string;
+  default_model: string;
+  models: string[];
+  configured: boolean;
+}
+
 export interface Conversation {
   id: string;
   title: string;

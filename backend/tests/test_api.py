@@ -23,6 +23,18 @@ def test_providers(client):
     assert isinstance(r.json()["providers"], list)
 
 
+def test_providers_detail_includes_models(client):
+    r = client.get("/api/providers/detail")
+    assert r.status_code == 200
+    providers = r.json()["providers"]
+    assert len(providers) >= 2
+    for p in providers:
+        assert "models" in p
+        assert isinstance(p["models"], list)
+        assert len(p["models"]) > 0
+        assert p["default_model"] in p["models"]
+
+
 # ============ 会话 CRUD ============
 def test_create_conversation(client):
     r = client.post("/api/conversations", json={"title": "测试会话", "provider": "kimi"})
@@ -157,6 +169,45 @@ def test_chat_too_many_messages(client):
 def test_chat_unknown_provider(client):
     r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}], "provider": "unknown"})
     assert r.status_code == 400
+
+
+def test_chat_auto_creates_conversation(client):
+    """未指定会话时自动创建，并通过响应头回传 ID。"""
+    unique = "自动建会话测试消息 unique_xyz_123"
+    before = client.get("/api/conversations").json()
+    r = client.post(
+        "/api/chat",
+        json={"messages": [{"role": "user", "content": unique}], "provider": "kimi"},
+    )
+    assert r.status_code == 200
+    conv_id = r.headers.get("x-conversation-id")
+    assert conv_id is not None
+    assert r.headers.get("x-conversation-created") == "1"
+
+    after = client.get("/api/conversations").json()
+    assert len(after) == len(before) + 1
+    new_conv = next(c for c in after if c["id"] == conv_id)
+    assert new_conv["title"] == unique[:30]
+
+    msgs = client.get(f"/api/conversations/{conv_id}/messages").json()
+    assert any(m["content"] == unique and m["role"] == "user" for m in msgs)
+
+
+def test_chat_temporary_does_not_create(client):
+    """临时对话不自动创建持久会话。"""
+    before = client.get("/api/conversations").json()
+    r = client.post(
+        "/api/chat",
+        json={
+            "messages": [{"role": "user", "content": "临时消息"}],
+            "provider": "kimi",
+            "is_temporary": True,
+        },
+    )
+    assert r.status_code == 200
+    assert "x-conversation-id" not in r.headers
+    after = client.get("/api/conversations").json()
+    assert len(after) == len(before)
 
 
 # ============ 消息操作 ============

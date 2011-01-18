@@ -66,6 +66,22 @@ export default function ConversationSidebar({
     }
   };
 
+  // 高亮搜索结果中的匹配片段
+  const highlight = (text: string, q: string) => {
+    if (!q.trim()) return text;
+    const idx = text.toLowerCase().indexOf(q.toLowerCase());
+    if (idx === -1) return text;
+    return (
+      <>
+        {text.slice(0, idx)}
+        <mark className="rounded bg-yellow-200 text-slate-900 dark:bg-yellow-500/40 dark:text-yellow-50">
+          {text.slice(idx, idx + q.length)}
+        </mark>
+        {text.slice(idx + q.length)}
+      </>
+    );
+  };
+
   const isSearching = search.trim().length > 0;
 
   return (
@@ -105,7 +121,7 @@ export default function ConversationSidebar({
                   <div className="font-medium text-slate-700 dark:text-slate-200">
                     {conv?.title ?? "未知对话"}
                   </div>
-                  <div className="truncate text-slate-400">{r.content}</div>
+                  <div className="truncate text-slate-400">{highlight(r.content, search)}</div>
                 </button>
               );
             })}
