@@ -21,6 +21,9 @@ export const messageApi = (convId: string, msgId: string) =>
 export const regenerateApi = (id: string) => `${CONVERSATIONS_API}/${id}/regenerate`;
 export const SEARCH_API = `${API_BASE_URL}/api/search`;
 export const UPLOAD_API = `${API_BASE_URL}/api/upload`;
+export const DOCUMENTS_API = `${API_BASE_URL}/api/documents`;
+export const documentApi = (id: string) => `${DOCUMENTS_API}/${id}`;
+export const KNOWLEDGE_SEARCH_API = `${API_BASE_URL}/api/knowledge/search`;
 
 export interface ProviderOption {
   name: string;
@@ -44,5 +47,13 @@ export interface ConversationMessage {
   conversation_id: string;
   role: string;
   content: string;
+  created_at: string;
+}
+
+export interface KnowledgeDocument {
+  id: string;
+  filename: string;
+  content: string;
+  conversation_id: string | null;
   created_at: string;
 }

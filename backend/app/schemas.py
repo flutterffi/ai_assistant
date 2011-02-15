@@ -69,3 +69,22 @@ class ConversationDetail(ConversationOut):
 class HealthResponse(BaseModel):
     status: str
     version: str
+
+
+# ---- 知识库文档（RAG） ----
+class DocumentOut(BaseModel):
+    id: str
+    filename: str
+    content: str
+    conversation_id: Optional[str]
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class KnowledgeSearchResult(BaseModel):
+    id: str
+    filename: str
+    score: float
+    snippet: str

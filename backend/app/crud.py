@@ -1,9 +1,10 @@
 """会话与消息的 CRUD 操作"""
-from typing import Optional
+import re
+from typing import List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from .models import Conversation, Message
+from .models import Conversation, Document, Message
 
 
 # ---- 会话 ----
@@ -123,3 +124,75 @@ def search_messages(db: Session, keyword: str) -> list[Message]:
         .limit(50)
         .all()
     )
+
+
+# ---- 知识库文档（RAG） ----
+def add_document(
+    db: Session, filename: str, content: str, conversation_id: Optional[str] = None
+) -> Document:
+    doc = Document(filename=filename, content=content, conversation_id=conversation_id)
+    db.add(doc)
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+def list_documents(db: Session) -> list[Document]:
+    return db.query(Document).order_by(Document.created_at.desc()).all()
+
+
+def get_document(db: Session, doc_id: str) -> Optional[Document]:
+    return db.query(Document).filter(Document.id == doc_id).first()
+
+
+def delete_document(db: Session, doc: Document) -> None:
+    db.delete(doc)
+    db.commit()
+
+
+def _tokens(text: str) -> set[str]:
+    """中英文混合分词：英文按单词，中文按 2-gram（单字时保留单字）。"""
+    tokens: set[str] = set(re.findall(r"[a-zA-Z0-9]+", text.lower()))
+    for seg in re.findall(r"[\u4e00-\u9fa5]+", text):
+        if len(seg) == 1:
+            tokens.add(seg)
+        else:
+            for i in range(len(seg) - 1):
+                tokens.add(seg[i : i + 2])
+    return tokens
+
+
+def search_documents(
+    db: Session, query: str, top_k: int = 3, snippet_len: int = 500
+) -> List[Tuple[Document, float, str]]:
+    """基于词项重叠的轻量检索，返回 (文档, 分数, 片段)，按分数倒序。"""
+    q_tokens = _tokens(query)
+    if not q_tokens:
+        return []
+    docs = db.query(Document).all()
+    scored: List[Tuple[Document, float, str]] = []
+    for doc in docs:
+        d_tokens = _tokens(doc.content)
+        overlap = len(q_tokens & d_tokens)
+        if overlap == 0:
+            continue
+        score = overlap / max(len(q_tokens), 1)
+        # 以首个命中位置为中心截取片段
+        text_lower = doc.content.lower()
+        pos = -1
+        for t in q_tokens:
+            idx = text_lower.find(t)
+            if idx != -1:
+                pos = idx
+                break
+        snippet = doc.content
+        if pos != -1:
+            start = max(0, pos - 120)
+            snippet = doc.content[start : start + snippet_len]
+            if start > 0:
+                snippet = "…" + snippet
+            if start + snippet_len < len(doc.content):
+                snippet += "…"
+        scored.append((doc, score, snippet))
+    scored.sort(key=lambda x: x[1], reverse=True)
+    return scored[:top_k]

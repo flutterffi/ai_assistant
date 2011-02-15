@@ -21,15 +21,20 @@ from sqlalchemy.orm import Session
 from . import __version__
 from .config import settings
 from .crud import (
+    add_document,
     add_message,
     create_conversation,
     delete_conversation,
+    delete_document,
     delete_last_assistant_message,
     delete_message,
     get_conversation,
+    get_document,
     get_message,
     list_conversations,
+    list_documents,
     list_messages,
+    search_documents,
     search_messages,
     truncate_messages_from,
     update_conversation,
@@ -45,7 +50,9 @@ from .schemas import (
     ConversationDetail,
     ConversationOut,
     ConversationUpdate,
+    DocumentOut,
     HealthResponse,
+    KnowledgeSearchResult,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -259,8 +266,8 @@ MAX_UPLOAD_SIZE = 5 * 1024 * 1024  # 5MB
 
 
 @app.post("/api/upload")
-async def api_upload(file: UploadFile = File(...)):
-    """上传文本文件并返回提取的文本内容，供 RAG/上下文使用。"""
+async def api_upload(file: UploadFile = File(...), persist: bool = True, db: Session = Depends(get_db)):
+    """上传文本文件：返回提取的文本，默认同时持久化到知识库供 RAG 检索。"""
     filename = file.filename or ""
     ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if ext not in ALLOWED_EXTENSIONS:
@@ -278,12 +285,49 @@ async def api_upload(file: UploadFile = File(...)):
         except UnicodeDecodeError:
             raise HTTPException(status_code=400, detail="文件编码无法识别，请上传 UTF-8 文本文件")
 
+    # 持久化到知识库（默认开启），供后续聊天检索
+    doc_id = None
+    if persist:
+        doc = add_document(db, filename=filename, content=text)
+        doc_id = doc.id
+
     return {
         "filename": filename,
         "size": len(content),
         "content": text,
         "truncated": len(text) > settings.max_message_length,
+        "document_id": doc_id,
+        "persisted": persist,
     }
+
+
+# ============ 知识库管理 ============
+@app.get("/api/documents", response_model=list[DocumentOut])
+def api_list_documents(db: Session = Depends(get_db)):
+    """列出知识库中的所有文档。"""
+    return list_documents(db)
+
+
+@app.delete("/api/documents/{doc_id}", status_code=204)
+def api_delete_document(doc_id: str, db: Session = Depends(get_db)):
+    """从知识库删除文档。"""
+    doc = get_document(db, doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    delete_document(db, doc)
+    return None
+
+
+@app.get("/api/knowledge/search", response_model=list[KnowledgeSearchResult])
+def api_knowledge_search(keyword: str, top_k: int = 3, db: Session = Depends(get_db)):
+    """检索知识库，返回匹配片段（供调试与前端预览）。"""
+    if not keyword.strip():
+        return []
+    hits = search_documents(db, keyword.strip(), top_k=top_k)
+    return [
+        KnowledgeSearchResult(id=doc.id, filename=doc.filename, score=round(score, 3), snippet=snippet)
+        for doc, score, snippet in hits
+    ]
 
 
 # ============ 聊天（流式） ============
@@ -350,11 +394,25 @@ async def chat(request: Request, db: Session = Depends(get_db)):
         if last_user:
             add_message(db, conv.id, "user", last_user.content)
 
+    # RAG：用最后一条用户消息检索知识库，命中则将参考片段作为临时 system 消息注入（不持久化）
+    provider_messages = messages
+    query_msg = next((m for m in reversed(chat_req.messages) if m.role == "user"), None)
+    if query_msg:
+        hits = search_documents(db, query_msg.content, top_k=3)
+        if hits:
+            parts = [f"[文档: {doc.filename}]\n{snippet}" for doc, _score, snippet in hits]
+            context = (
+                "以下是知识库中检索到的参考片段，请基于这些内容回答用户问题；若片段与问题无关则忽略：\n\n"
+                + "\n\n---\n\n".join(parts)
+            )
+            provider_messages = [{"role": "system", "content": context}] + messages
+            logger.info("rag injected req_id=%s docs=%d", request_id_ctx.get(), len(hits))
+
     async def generate():
         full_response = []
         try:
             async for delta in provider.chat_stream(
-                messages,
+                provider_messages,
                 model=chat_req.model,
                 temperature=chat_req.temperature,
                 max_tokens=chat_req.max_tokens,

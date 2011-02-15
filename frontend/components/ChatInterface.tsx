@@ -6,6 +6,7 @@ import MessageBubble from "./MessageBubble";
 import ProviderSelector, { type ProviderOption } from "./ProviderSelector";
 import ModelSelector from "./ModelSelector";
 import SettingsPanel from "./SettingsPanel";
+import KnowledgePanel from "./KnowledgePanel";
 import ConversationSidebar from "./ConversationSidebar";
 import ThemeToggle from "./ThemeToggle";
 import { useConversations } from "@/lib/useConversations";
@@ -37,6 +38,9 @@ export default function ChatInterface() {
   const [model, setModel] = useState<string | null>(null);
   const [activeConv, setActiveConv] = useState<Conversation | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showKnowledge, setShowKnowledge] = useState(false);
+  const [knowledgeKey, setKnowledgeKey] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
   const [settings, setSettings] = useLocalStorage<ChatSettings>(
     "ai_assistant_settings",
     { temperature: 0.7, maxTokens: null, systemPrompt: "", isTemporary: false },
@@ -125,6 +129,13 @@ export default function ChatInterface() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
+  // 轻量提示（如“已加入知识库”）3 秒后自动消失
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 3000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   // 输入框随内容自动增高（上限 200px）
   useEffect(() => {
     const el = taRef.current;
@@ -204,6 +215,10 @@ export default function ChatInterface() {
       const data = await res.json();
       const snippet = data.content.slice(0, settings.maxTokens ? 4000 : 8000);
       setInput(input ? `${input}\n\n${snippet}` : snippet);
+      if (data.persisted) {
+        setNotice(`已加入知识库：${data.filename}`);
+        setKnowledgeKey((k) => k + 1);
+      }
     } catch (err) {
       console.error("upload failed:", err);
       alert("上传失败");
@@ -244,6 +259,7 @@ export default function ChatInterface() {
 
   const baseBody = (extra: Record<string, unknown> = {}) => ({
     provider,
+    model,
     temperature: settings.temperature,
     max_tokens: settings.maxTokens,
     conversation_id: activeConv?.id ?? null,
@@ -324,7 +340,19 @@ export default function ChatInterface() {
             )}
             <ThemeToggle />
             <button
-              onClick={() => setShowSettings((s) => !s)}
+              onClick={() => {
+                setShowKnowledge((s) => !s);
+                setShowSettings(false);
+              }}
+              className={`btn-ghost ${showKnowledge ? "font-semibold" : ""}`}
+            >
+              📚 知识库
+            </button>
+            <button
+              onClick={() => {
+                setShowSettings((s) => !s);
+                setShowKnowledge(false);
+              }}
               className="btn-ghost"
             >
               ⚙ 设置
@@ -336,6 +364,11 @@ export default function ChatInterface() {
           ref={scrollRef}
           className="flex-1 space-y-4 overflow-y-auto p-6"
         >
+          {notice && (
+            <div className="rounded-lg bg-green-50 px-4 py-2 text-sm text-green-700 dark:bg-green-900/30 dark:text-green-300">
+              ✓ {notice}
+            </div>
+          )}
           {messages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-4 text-slate-400 dark:text-slate-500">
               <div className="text-4xl">💬</div>
@@ -365,8 +398,16 @@ export default function ChatInterface() {
             ))
           )}
           {error && (
-            <div className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-600 dark:bg-red-900/30 dark:text-red-300">
-              请求失败：{error.message}
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-600 dark:bg-red-900/30 dark:text-red-300">
+              <span>请求失败：{error.message}</span>
+              {!isLoading && (
+                <button
+                  onClick={() => reload({ body: baseBody() })}
+                  className="shrink-0 underline hover:text-red-700"
+                >
+                  重试
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -403,9 +444,13 @@ export default function ChatInterface() {
         </form>
       </div>
 
-      {showSettings && (
+      {(showSettings || showKnowledge) && (
         <aside className="w-72 shrink-0 overflow-y-auto border-l border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <SettingsPanel settings={settings} onChange={setSettings} onClear={handleClear} />
+          {showSettings ? (
+            <SettingsPanel settings={settings} onChange={setSettings} onClear={handleClear} />
+          ) : (
+            <KnowledgePanel refreshKey={knowledgeKey} />
+          )}
         </aside>
       )}
     </div>

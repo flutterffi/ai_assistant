@@ -291,3 +291,52 @@ def test_upload_too_large(client):
     files = {"file": ("big.txt", io.BytesIO(big), "text/plain")}
     r = client.post("/api/upload", files=files)
     assert r.status_code == 413
+
+
+# ============ 知识库（RAG） ============
+def test_upload_persists_document(client):
+    before = len(client.get("/api/documents").json())
+    files = {"file": ("rag_note.txt", io.BytesIO("闭包是函数作用域的延伸".encode("utf-8")), "text/plain")}
+    r = client.post("/api/upload", files=files)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["persisted"] is True
+    assert data["document_id"] is not None
+    after = client.get("/api/documents").json()
+    assert len(after) == before + 1
+    assert any(d["filename"] == "rag_note.txt" for d in after)
+
+
+def test_upload_no_persist(client):
+    before = len(client.get("/api/documents").json())
+    files = {"file": ("temp.txt", io.BytesIO("临时内容".encode()), "text/plain")}
+    r = client.post("/api/upload?persist=false", files=files)
+    assert r.status_code == 200
+    assert r.json()["document_id"] is None
+    assert len(client.get("/api/documents").json()) == before
+
+
+def test_delete_document(client):
+    files = {"file": ("del.txt", io.BytesIO("待删除文档".encode()), "text/plain")}
+    doc_id = client.post("/api/upload", files=files).json()["document_id"]
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 204
+    ids = [d["id"] for d in client.get("/api/documents").json()]
+    assert doc_id not in ids
+
+
+def test_delete_document_not_found(client):
+    assert client.delete("/api/documents/nope").status_code == 404
+
+
+def test_knowledge_search_hit(client):
+    files = {"file": ("search_target.txt", io.BytesIO("Python 装饰器是一种语法糖".encode()), "text/plain")}
+    client.post("/api/upload", files=files)
+    r = client.get("/api/knowledge/search?keyword=装饰器")
+    assert r.status_code == 200
+    results = r.json()
+    assert len(results) >= 1
+    assert any("装饰器" in res["snippet"] for res in results)
+
+
+def test_knowledge_search_empty(client):
+    assert client.get("/api/knowledge/search?keyword=   ").json() == []
