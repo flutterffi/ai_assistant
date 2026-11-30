@@ -3,9 +3,11 @@
 import { useState } from "react";
 import type { Message } from "ai/react";
 import Markdown from "./Markdown";
+import type { SourceRef } from "@/lib/api";
 
 interface Props {
   message: Message;
+  sources?: SourceRef[];
   canRegenerate?: boolean;
   onRegenerate?: () => void;
   onEdit?: (content: string) => void;
@@ -14,6 +16,7 @@ interface Props {
 
 export default function MessageBubble({
   message,
+  sources,
   canRegenerate,
   onRegenerate,
   onEdit,
@@ -62,6 +65,21 @@ export default function MessageBubble({
             <span className="inline-block h-4 w-4 animate-pulse rounded-full bg-slate-300 dark:bg-slate-600" />
           )}
         </div>
+
+        {!isUser && sources && sources.length > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            <span className="text-xs text-slate-400">参考来源</span>
+            {sources.map((s) => (
+              <span
+                key={s.id}
+                title={`匹配度 ${s.score}`}
+                className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500 dark:bg-slate-700 dark:text-slate-300"
+              >
+                📄 {s.filename}
+              </span>
+            ))}
+          </div>
+        )}
 
         {message.content && (
           <div className="mt-1 flex gap-2 text-xs text-slate-400 opacity-0 transition group-hover:opacity-100">

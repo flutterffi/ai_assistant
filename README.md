@@ -94,8 +94,11 @@ docker compose up -d --build
 | POST | `/api/conversations/{id}/regenerate` | 移除末尾助手回复，供重新生成 |
 | GET  | `/api/conversations/{id}/export?format=` | 导出会话（markdown / json） |
 | GET  | `/api/search?keyword=` | 跨会话搜索消息 |
-| POST | `/api/upload` | 上传文本文件，返回提取的文本（RAG 基础） |
-| POST | `/api/chat` | 流式对话（数据流协议） |
+| POST | `/api/upload?conversation_id=` | 上传文本文件并持久化到知识库（可归属会话，仅该会话内检索） |
+| GET  | `/api/documents` | 知识库文档列表 |
+| DELETE | `/api/documents/{doc_id}` | 从知识库删除文档 |
+| GET  | `/api/knowledge/search?keyword=&conversation_id=` | 知识库检索（可限定会话范围） |
+| POST | `/api/chat` | 流式对话（数据流协议，命中知识库时回传 `X-RAG-Sources` 响应头） |
 
 ### `/api/chat` 请求体
 
@@ -117,6 +120,14 @@ docker compose up -d --build
 |------|------|
 | `0`  | 文本增量 |
 | `2`  | 错误信息 |
+
+命中知识库时，响应头 `X-RAG-Sources` 回传本轮引用的文档：
+
+```json
+[{"id": "文档ID", "filename": "note.txt", "score": 0.82}]
+```
+
+前端据此在助手回复下展示「参考来源」；引用来源同时随助手消息持久化，重新加载会话后仍可还原。
 
 ## 配置项（后端 `.env`）
 
@@ -152,3 +163,4 @@ docker compose up -d --build
 | v1.2.0 | 2010-12 | 消息体验升级：Markdown 渲染 + 代码块复制 + 重新生成 / 编辑 / 删除 |
 | v1.3.0 | 2011-01 | 产品体验打磨：首条消息自动建会话 + 模型选择器 + 多行输入 + 搜索高亮 |
 | v1.4.0 | 2011-02 | 知识库 RAG 落库：上传文件持久化 + 聊天自动检索注入上下文 + 流式失败一键重试 |
+| v1.5.0 | 2011-03 | RAG 引用来源：命中文档随消息持久化 + `X-RAG-Sources` 响应头 + 会话级知识库检索范围 |

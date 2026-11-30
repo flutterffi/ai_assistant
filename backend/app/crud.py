@@ -1,4 +1,5 @@
 """会话与消息的 CRUD 操作"""
+import json
 import re
 from typing import List, Optional, Tuple
 
@@ -57,9 +58,19 @@ def delete_conversation(db: Session, conv: Conversation) -> None:
 
 # ---- 消息 ----
 def add_message(
-    db: Session, conversation_id: str, role: str, content: str
+    db: Session,
+    conversation_id: str,
+    role: str,
+    content: str,
+    sources: Optional[List[dict]] = None,
 ) -> Message:
-    msg = Message(conversation_id=conversation_id, role=role, content=content)
+    sources_json = json.dumps(sources, ensure_ascii=False) if sources else ""
+    msg = Message(
+        conversation_id=conversation_id,
+        role=role,
+        content=content,
+        sources=sources_json,
+    )
     db.add(msg)
     db.commit()
     db.refresh(msg)
@@ -163,13 +174,26 @@ def _tokens(text: str) -> set[str]:
 
 
 def search_documents(
-    db: Session, query: str, top_k: int = 3, snippet_len: int = 500
+    db: Session,
+    query: str,
+    top_k: int = 3,
+    snippet_len: int = 500,
+    conversation_id: Optional[str] = None,
 ) -> List[Tuple[Document, float, str]]:
-    """基于词项重叠的轻量检索，返回 (文档, 分数, 片段)，按分数倒序。"""
+    """基于词项重叠的轻量检索，返回 (文档, 分数, 片段)，按分数倒序。
+
+    传入 conversation_id 时只检索「全局文档」与该会话专属文档，
+    避免其它会话的知识库内容串入当前对话。
+    """
     q_tokens = _tokens(query)
     if not q_tokens:
         return []
-    docs = db.query(Document).all()
+    doc_query = db.query(Document)
+    if conversation_id is not None:
+        doc_query = doc_query.filter(
+            (Document.conversation_id.is_(None)) | (Document.conversation_id == conversation_id)
+        )
+    docs = doc_query.all()
     scored: List[Tuple[Document, float, str]] = []
     for doc in docs:
         d_tokens = _tokens(doc.content)

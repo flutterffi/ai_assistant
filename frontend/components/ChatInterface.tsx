@@ -21,6 +21,7 @@ import {
   regenerateApi,
   type Conversation,
   type ConversationMessage,
+  type SourceRef,
 } from "@/lib/api";
 
 interface ChatSettings {
@@ -41,6 +42,9 @@ export default function ChatInterface() {
   const [showKnowledge, setShowKnowledge] = useState(false);
   const [knowledgeKey, setKnowledgeKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // 本轮 RAG 引用来源（来自响应头）与按消息 ID 归档的历史来源（来自数据库）
+  const [ragSources, setRagSources] = useState<SourceRef[]>([]);
+  const [sourcesByMsgId, setSourcesByMsgId] = useState<Record<string, SourceRef[]>>({});
   const [settings, setSettings] = useLocalStorage<ChatSettings>(
     "ai_assistant_settings",
     { temperature: 0.7, maxTokens: null, systemPrompt: "", isTemporary: false },
@@ -80,6 +84,18 @@ export default function ChatInterface() {
       onResponse: async (response) => {
         const convId = response.headers.get("x-conversation-id");
         const created = response.headers.get("x-conversation-created") === "1";
+        // 读取后端回传的本轮 RAG 引用来源
+        const rawSources = response.headers.get("x-rag-sources");
+        let parsed: SourceRef[] = [];
+        if (rawSources) {
+          try {
+            const data = JSON.parse(rawSources);
+            if (Array.isArray(data)) parsed = data as SourceRef[];
+          } catch {
+            /* 忽略解析失败 */
+          }
+        }
+        setRagSources(parsed);
         if (!convId) return;
         if (created || !activeConv) {
           await refresh();
@@ -160,6 +176,12 @@ export default function ChatInterface() {
             content: m.content,
           })),
         );
+        const srcMap: Record<string, SourceRef[]> = {};
+        msgs.forEach((m) => {
+          if (m.sources && m.sources.length) srcMap[m.id] = m.sources;
+        });
+        setSourcesByMsgId(srcMap);
+        setRagSources([]);
       }
     } catch (e) {
       console.error("load conversation failed:", e);
@@ -189,6 +211,8 @@ export default function ChatInterface() {
   const handleClear = () => {
     setMessages([]);
     setActiveConv(null);
+    setRagSources([]);
+    setSourcesByMsgId({});
   };
 
   // textarea：Enter 发送，Shift+Enter 换行
@@ -206,7 +230,10 @@ export default function ChatInterface() {
     const form = new FormData();
     form.append("file", file);
     try {
-      const res = await fetch(UPLOAD_API, { method: "POST", body: form });
+      const url = activeConv
+        ? `${UPLOAD_API}?conversation_id=${activeConv.id}`
+        : UPLOAD_API;
+      const res = await fetch(url, { method: "POST", body: form });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         alert(err.detail ?? "上传失败");
@@ -255,6 +282,11 @@ export default function ChatInterface() {
         content: m.content,
       })),
     );
+    const srcMap: Record<string, SourceRef[]> = {};
+    msgs.forEach((m) => {
+      if (m.sources && m.sources.length) srcMap[m.id] = m.sources;
+    });
+    setSourcesByMsgId(srcMap);
   };
 
   const baseBody = (extra: Record<string, unknown> = {}) => ({
@@ -307,6 +339,9 @@ export default function ChatInterface() {
     }
     await syncMessages(activeConv.id);
   };
+
+  // 最后一条助手消息：用于展示本轮流式回复的引用来源
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
 
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-slate-950">
@@ -394,6 +429,10 @@ export default function ChatInterface() {
                 onRegenerate={handleRegenerate}
                 onEdit={m.role === "user" ? (content) => handleEditMessage(m.id, content) : undefined}
                 onDelete={() => handleDeleteMessage(m.id)}
+                sources={
+                  sourcesByMsgId[m.id] ??
+                  (m.id === lastAssistantId ? ragSources : undefined)
+                }
               />
             ))
           )}

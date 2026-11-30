@@ -1,8 +1,9 @@
 """请求/响应数据模型"""
+import json
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ---- 聊天 ----
@@ -51,15 +52,38 @@ class ConversationOut(BaseModel):
         from_attributes = True
 
 
+class SourceRef(BaseModel):
+    """RAG 引用来源：命中的知识库文档。"""
+
+    id: str
+    filename: str
+    score: float = 0.0
+
+
 class MessageOut(BaseModel):
     id: str
     conversation_id: str
     role: str
     content: str
     created_at: datetime
+    sources: List[SourceRef] = []
 
     class Config:
         from_attributes = True
+
+    @field_validator("sources", mode="before")
+    @classmethod
+    def _parse_sources(cls, value):
+        """ORM 中 sources 为 JSON 字符串，这里解析为结构化列表。"""
+        if not value:
+            return []
+        if isinstance(value, str):
+            try:
+                data = json.loads(value)
+            except (ValueError, TypeError):
+                return []
+            return data if isinstance(data, list) else []
+        return value
 
 
 class ConversationDetail(ConversationOut):

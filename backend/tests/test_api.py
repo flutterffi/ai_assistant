@@ -340,3 +340,85 @@ def test_knowledge_search_hit(client):
 
 def test_knowledge_search_empty(client):
     assert client.get("/api/knowledge/search?keyword=   ").json() == []
+
+
+# ============ v1.5.0：RAG 引用来源 + 会话级检索 ============
+def test_upload_scoped_document(client):
+    """上传时带 conversation_id，文档归属该会话。"""
+    cid = client.post("/api/conversations", json={"title": "范围会话"}).json()["id"]
+    files = {"file": ("scoped.txt", io.BytesIO("会话专属内容".encode("utf-8")), "text/plain")}
+    r = client.post(f"/api/upload?conversation_id={cid}", files=files)
+    assert r.status_code == 200
+    doc_id = r.json()["document_id"]
+    assert doc_id is not None
+    doc = next(d for d in client.get("/api/documents").json() if d["id"] == doc_id)
+    assert doc["conversation_id"] == cid
+
+
+def test_knowledge_search_scoped(client):
+    """会话级检索：只命中全局文档与目标会话文档。"""
+    a = client.post("/api/conversations", json={"title": "A"}).json()["id"]
+    b = client.post("/api/conversations", json={"title": "B"}).json()["id"]
+    files = {"file": ("scope_token.txt", io.BytesIO("作用域检索 SCOPETOKEN42".encode("utf-8")), "text/plain")}
+    client.post(f"/api/upload?conversation_id={a}", files=files)
+
+    hit_a = client.get(f"/api/knowledge/search?keyword=SCOPETOKEN42&conversation_id={a}").json()
+    assert any("SCOPETOKEN42" in res["snippet"] for res in hit_a)
+
+    hit_b = client.get(f"/api/knowledge/search?keyword=SCOPETOKEN42&conversation_id={b}").json()
+    assert hit_b == []
+
+    # 不带 conversation_id 时为全库检索（保持向后兼容）
+    assert len(client.get("/api/knowledge/search?keyword=SCOPETOKEN42").json()) >= 1
+
+
+def test_message_sources_roundtrip(client):
+    """助手消息的 sources 以 JSON 持久化，并在消息列表中原样解析返回。"""
+    from app.crud import add_message
+    from app.db import SessionLocal
+
+    cid = client.post("/api/conversations", json={"title": "来源往返"}).json()["id"]
+    db = SessionLocal()
+    try:
+        add_message(
+            db,
+            cid,
+            "assistant",
+            "回答内容",
+            sources=[{"id": "d1", "filename": "a.txt", "score": 0.5}],
+        )
+    finally:
+        db.close()
+
+    msgs = client.get(f"/api/conversations/{cid}/messages").json()
+    assert len(msgs) == 1
+    assert msgs[0]["sources"] == [{"id": "d1", "filename": "a.txt", "score": 0.5}]
+
+
+def test_message_sources_default_empty(client):
+    """没有引用来源的消息，sources 默认为空列表。"""
+    cid = client.post("/api/conversations", json={"title": "无来源"}).json()["id"]
+    from app.crud import add_message
+    from app.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        add_message(db, cid, "user", "普通问题")
+    finally:
+        db.close()
+    msgs = client.get(f"/api/conversations/{cid}/messages").json()
+    assert msgs[0]["sources"] == []
+
+
+def test_chat_returns_rag_sources_header(client):
+    """聊天命中知识库时，通过 X-RAG-Sources 响应头回传引用来源。"""
+    files = {"file": ("hdr_src.txt", io.BytesIO("接口响应头来源 RAGHDRTOKEN".encode("utf-8")), "text/plain")}
+    client.post("/api/upload", files=files)
+    r = client.post(
+        "/api/chat",
+        json={"messages": [{"role": "user", "content": "RAGHDRTOKEN 是什么"}], "provider": "kimi"},
+    )
+    assert r.status_code == 200
+    raw = r.headers.get("x-rag-sources")
+    assert raw is not None
+    assert "hdr_src.txt" in raw

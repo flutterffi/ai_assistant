@@ -38,6 +38,8 @@ class Message(Base):
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id", ondelete="CASCADE"))
     role: Mapped[str] = mapped_column(String(20))  # system / user / assistant
     content: Mapped[str] = mapped_column(Text)
+    # RAG 引用来源，JSON 字符串：[{"id":..., "filename":..., "score":...}]
+    sources: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")

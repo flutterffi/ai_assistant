@@ -42,12 +42,19 @@ export interface Conversation {
   updated_at: string;
 }
 
+export interface SourceRef {
+  id: string;
+  filename: string;
+  score: number;
+}
+
 export interface ConversationMessage {
   id: string;
   conversation_id: string;
   role: string;
   content: string;
   created_at: string;
+  sources?: SourceRef[];
 }
 
 export interface KnowledgeDocument {

@@ -57,6 +57,11 @@ export default function KnowledgePanel({ refreshKey }: Props) {
                 <span className="truncate text-sm font-medium text-slate-700 dark:text-slate-200" title={d.filename}>
                   📄 {d.filename}
                 </span>
+                {d.conversation_id && (
+                  <span className="shrink-0 rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] text-brand-600 dark:bg-brand-900/30 dark:text-brand-300">
+                    会话专属
+                  </span>
+                )}
                 <button
                   onClick={() => remove(d.id)}
                   className="shrink-0 text-xs text-red-500 opacity-0 transition hover:text-red-600 group-hover:opacity-100"

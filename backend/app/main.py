@@ -11,7 +11,7 @@ import json
 import logging
 import time
 from collections import defaultdict, deque
-from typing import Deque, Dict
+from typing import Deque, Dict, Optional
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -53,6 +53,7 @@ from .schemas import (
     DocumentOut,
     HealthResponse,
     KnowledgeSearchResult,
+    MessageOut,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -172,7 +173,7 @@ def api_delete_conversation(conv_id: str, db: Session = Depends(get_db)):
     return None
 
 
-@app.get("/api/conversations/{conv_id}/messages")
+@app.get("/api/conversations/{conv_id}/messages", response_model=list[MessageOut])
 def api_list_messages(conv_id: str, db: Session = Depends(get_db)):
     """获取会话的消息列表。"""
     conv = get_conversation(db, conv_id)
@@ -266,8 +267,16 @@ MAX_UPLOAD_SIZE = 5 * 1024 * 1024  # 5MB
 
 
 @app.post("/api/upload")
-async def api_upload(file: UploadFile = File(...), persist: bool = True, db: Session = Depends(get_db)):
-    """上传文本文件：返回提取的文本，默认同时持久化到知识库供 RAG 检索。"""
+async def api_upload(
+    file: UploadFile = File(...),
+    persist: bool = True,
+    conversation_id: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    """上传文本文件：返回提取的文本，默认同时持久化到知识库供 RAG 检索。
+
+    conversation_id 非空时，文档归属该会话（仅在该会话内参与检索）。
+    """
     filename = file.filename or ""
     ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if ext not in ALLOWED_EXTENSIONS:
@@ -288,7 +297,7 @@ async def api_upload(file: UploadFile = File(...), persist: bool = True, db: Ses
     # 持久化到知识库（默认开启），供后续聊天检索
     doc_id = None
     if persist:
-        doc = add_document(db, filename=filename, content=text)
+        doc = add_document(db, filename=filename, content=text, conversation_id=conversation_id)
         doc_id = doc.id
 
     return {
@@ -319,11 +328,19 @@ def api_delete_document(doc_id: str, db: Session = Depends(get_db)):
 
 
 @app.get("/api/knowledge/search", response_model=list[KnowledgeSearchResult])
-def api_knowledge_search(keyword: str, top_k: int = 3, db: Session = Depends(get_db)):
-    """检索知识库，返回匹配片段（供调试与前端预览）。"""
+def api_knowledge_search(
+    keyword: str,
+    top_k: int = 3,
+    conversation_id: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    """检索知识库，返回匹配片段（供调试与前端预览）。
+
+    conversation_id 非空时只检索全局文档与该会话专属文档。
+    """
     if not keyword.strip():
         return []
-    hits = search_documents(db, keyword.strip(), top_k=top_k)
+    hits = search_documents(db, keyword.strip(), top_k=top_k, conversation_id=conversation_id)
     return [
         KnowledgeSearchResult(id=doc.id, filename=doc.filename, score=round(score, 3), snippet=snippet)
         for doc, score, snippet in hits
@@ -395,10 +412,14 @@ async def chat(request: Request, db: Session = Depends(get_db)):
             add_message(db, conv.id, "user", last_user.content)
 
     # RAG：用最后一条用户消息检索知识库，命中则将参考片段作为临时 system 消息注入（不持久化）
+    # 仅检索全局文档与当前会话专属文档，避免跨会话知识串入。
     provider_messages = messages
+    sources_meta: list[dict] = []
     query_msg = next((m for m in reversed(chat_req.messages) if m.role == "user"), None)
     if query_msg:
-        hits = search_documents(db, query_msg.content, top_k=3)
+        hits = search_documents(
+            db, query_msg.content, top_k=3, conversation_id=conv.id if conv else None
+        )
         if hits:
             parts = [f"[文档: {doc.filename}]\n{snippet}" for doc, _score, snippet in hits]
             context = (
@@ -406,6 +427,10 @@ async def chat(request: Request, db: Session = Depends(get_db)):
                 + "\n\n---\n\n".join(parts)
             )
             provider_messages = [{"role": "system", "content": context}] + messages
+            sources_meta = [
+                {"id": doc.id, "filename": doc.filename, "score": round(score, 3)}
+                for doc, score, _snippet in hits
+            ]
             logger.info("rag injected req_id=%s docs=%d", request_id_ctx.get(), len(hits))
 
     async def generate():
@@ -428,11 +453,11 @@ async def chat(request: Request, db: Session = Depends(get_db)):
             yield f'2:{json.dumps(f"内部错误: {e}", ensure_ascii=False)}\n'
             return
 
-        # 持久化助手回复
+        # 持久化助手回复（附带本轮 RAG 引用来源）
         if conv and not conv.is_temporary:
             reply = "".join(full_response)
             if reply.strip():
-                add_message(db, conv.id, "assistant", reply)
+                add_message(db, conv.id, "assistant", reply, sources=sources_meta or None)
 
     # 通过响应头回传会话 ID，前端据此激活新建会话
     resp_headers: dict = {}
@@ -440,4 +465,7 @@ async def chat(request: Request, db: Session = Depends(get_db)):
         resp_headers["X-Conversation-Id"] = conv.id
         if auto_created:
             resp_headers["X-Conversation-Created"] = "1"
+    # 通过响应头回传本轮 RAG 引用来源（ensure_ascii 保证响应头为 ASCII 安全）
+    if sources_meta:
+        resp_headers["X-RAG-Sources"] = json.dumps(sources_meta, ensure_ascii=True)
     return StreamingResponse(generate(), media_type="text/plain; charset=utf-8", headers=resp_headers)
